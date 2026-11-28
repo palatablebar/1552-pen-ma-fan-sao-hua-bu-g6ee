@@ -9,7 +9,10 @@ from .defect_stumps import service as model_service
 from .rescan_quality import service as calibration_service
 from .film_stock_mix import service as monitor_service
 from .camera_backlog import service as dispatch_service
+from .camera_backlog.contracts import Policy
 from .coder_verification import service as audit_service
+from .trial_rescan import service as trial_service
+from .trial_rescan import evidence as trial_evidence
 from .ink_change_audit import contracts as window_contract
 
 PRESET = Path(__file__).resolve().parents[2] / 'sample_data' / 'coder_lot_print_sample.json'
@@ -20,7 +23,8 @@ MODULES = (('coder_lot_print', '批号录入'),
  ('rescan_quality', '返扫核验'),
  ('film_stock_mix', '批膜差异'),
  ('camera_backlog', '相机积压'),
- ('coder_verification', '验码单'))
+ ('coder_verification', '验码单'),
+ ('trial_rescan', '试扫安排'))
 DISPLAY = {'title': '喷码返扫画布',
  'object_name': '包装工位批',
  'unit': '张',
@@ -105,6 +109,11 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
     coverage = monitor_service.coverage_by_group(features.calibration, features.live)
     allocation = dispatch_service.plan_jobs(checked_live, drift.domain, capacity, mode)
     closed = audit_service.close_batch(documents, intake, windows, allocation, state.fingerprint, kernel.name, mode)
+    policy = Policy.select(capacity, mode)
+    trial_plan = trial_service.build_trial_plan(
+        features.live, allocation.jobs, kernel, fitted_calibration, state,
+        capacity, policy.group_quota)
+    trial_reconciliation = trial_evidence.reconcile_trial_plan(trial_plan)
     states = dict(closed.totals.states)
     overview = [
         {'label': '当班包装工位批', 'value': len(allocation.jobs)},
@@ -132,13 +141,32 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
         stage_at(5, f'{drift.status} · {len(drift.domain)} 张单据需外推判读', monitor_service.shift_evidence(drift, coverage) + operating_shift),
         stage_at(6, f'本班占用 {allocation.capacity-allocation.balance} / {allocation.capacity} 个工位单位', dispatch_service.action_evidence(allocation) + dispatch_service.operating_group(checked_live, allocation)),
         stage_at(7, f'处置凭证 {closed.stamp} · 额度守恒', audit_service.reconciliation_evidence(closed) + field_evidence['执行业务单']),
+        stage_at(8, f'试扫签单 {len(trial_plan.selections)} 张 · 覆盖 {trial_plan.covered_zones} 个作业区 · 上沿总降幅 {round(trial_plan.total_upper_drop, 4)}',
+                 trial_reconciliation
+                 + [{'试扫签单': '入选依据（每批仅一种动作，按覆盖区数→全班上沿总降幅选词序最优）'}]
+                 + trial_evidence.selection_evidence(trial_plan)
+                 + [{'试扫签单': '分区扣位与余量对账'}]
+                 + trial_evidence.ledger_evidence(trial_plan)
+                 + [{'试扫签单': '拒签与未入选判定'}]
+                 + trial_evidence.rejection_summary(trial_plan)
+                 + [{'试扫签单': '全部联动动作复核（含拒签依据）'}]
+                 + trial_evidence.option_evidence(trial_plan)),
     ]
     details[6]['operating_rows'] = operating_rows
     details[6]['operating_title'] = '返扫帧窗交接'
+    details[8]['trial_selections'] = trial_evidence.selection_evidence(trial_plan)
+    details[8]['trial_ledger'] = trial_evidence.ledger_evidence(trial_plan)
+    details[8]['trial_options'] = trial_evidence.option_evidence(trial_plan)
+    details[8]['trial_rejections'] = trial_evidence.rejection_summary(trial_plan)
+    details[8]['trial_reconciliation'] = trial_reconciliation
     points = [{'label': row['key'], 'value': row['estimate'], 'state': row['state'], 'zone': row['zone'],
                'upper': row['interval'], 'cost': row['cost']} for row in sorted(row_list, key=lambda row: row['key'])]
     def estimate(vector):
         return calibration_service.check_point(model_service.predict_one(kernel, vector), fitted_calibration).estimate
+
+    def calibrated_band(vector):
+        judgement = calibration_service.check_point(model_service.predict_one(kernel, vector), fitted_calibration)
+        return judgement.estimate, judgement.upper
 
     # Compare interventions against frozen features, model and calibration;
     # scenario estimates never overwrite the base ticket or its decision.
@@ -146,6 +174,7 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
         current = vectors[row['key']]
         row['alternatives'] = feature_service.render_interventions(current, state, estimate)
         row['joint_experiments'] = feature_service.render_joint_experiments(current,state,estimate)
+        row['joint_trial_options'] = feature_service.render_joint_trial_options(current, state, calibrated_band)
     details[7]['records'].extend(audit_service.site_checklist(row_list))
     details[7]['records'].extend(audit_service.intervention_summary(row_list))
     overview_report = {'capacity' : capacity, 'mode': mode, 'as_of': as_of, 'sample_hash': closed.batch_hash,

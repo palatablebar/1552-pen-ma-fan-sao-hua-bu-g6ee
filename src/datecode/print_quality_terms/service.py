@@ -133,3 +133,39 @@ def render_joint_experiments(vector, reference, score):
         scenario=replace(vector,values=normalized,input_values=adjusted,factors=measured,excursions=signals)
         replies.append(action.evidence(base,score(scenario),signals))
     return replies
+
+
+def render_joint_trial_options(vector, reference, scorer):
+    """联动动作的试扫口径：同特征版本下重算估计与校准缺陷上沿。
+
+    ``scorer`` 接收 FeatureVector，返回 ``(校准估计, 校准上沿)``，
+    保证试扫推断与当班推断走同一模型、同一校准。
+    """
+    from .joint import options
+
+    raw = vector.input_values
+    base_estimate, base_upper = scorer(vector)
+    replies = []
+    for action in options(raw, vector.missing):
+        adjusted = tuple(action.changes[key][1] if key in action.changes else value
+                         for key, value in zip(RAW_KEYS, raw, strict=True))
+        normalized, measured, signals = numeric_fields(adjusted, reference)
+        scenario = replace(vector, values=normalized, input_values=adjusted,
+                           factors=measured, excursions=signals)
+        revised_estimate, revised_upper = scorer(scenario)
+        replies.append({
+            '联动推演': action.case,
+            '用量': action.work_units,
+            '先决条件': action.notes,
+            '原预测': round(base_estimate, 4),
+            '替换预测': round(revised_estimate, 4),
+            '变化': round(revised_estimate-base_estimate, 4),
+            '超训练域': bool(signals),
+            '原缺陷上沿': None if base_upper is None else round(base_upper, 4),
+            '动作后上沿': None if revised_upper is None else round(revised_upper, 4),
+            '上沿降幅': None if base_upper is None or revised_upper is None
+                       else round(base_upper-revised_upper, 4),
+            '联动量测': {item: {'原值': before, '替换值': after}
+                       for item, (before, after) in action.changes.items()},
+        })
+    return replies

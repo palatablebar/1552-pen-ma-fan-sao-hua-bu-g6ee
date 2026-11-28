@@ -83,6 +83,18 @@ function renderMeasurements(card, row) {
     const operations = node('dl',undefined,'record-fields');
     for (const [name,value] of row.operations) operations.append(node('dt',name),node('dd',value));
     card.append(node('h3','作业量计算','inner-heading'),operations);
+    if (row.joint_trial_options?.length) {
+        const trial = node('details',undefined,'rejected');
+        trial.append(node('summary',`联动试扫（校准缺陷上沿 · ${row.joint_trial_options.length} 个动作）`));
+        const entries = row.joint_trial_options.map(move => ({
+            动作: move['联动推演'], 用量: move['用量'],
+            原上沿: move['原缺陷上沿'], 动作后上沿: move['动作后上沿'], 上沿降幅: move['上沿降幅'],
+            超训练量程: move['超训练域'] ? '是' : '否',
+            量测: Object.entries(move['联动量测']).map(([name,c])=>`${labels[name][0]} ${c['原值']} → ${c['替换值']}`),
+        }));
+        showTables(trial,entries);
+        card.append(trial);
+    }
     if (row.joint_experiments.length) {
         const joint = node('details',undefined,'rejected');
         joint.append(node('summary','联动推演'));
@@ -96,6 +108,25 @@ function renderMeasurements(card, row) {
         const scenarios = row.alternatives.map(move => ({...move,'变更项':labels[move['变更项']][0],'超训练域':move['超训练域'] ? '需复核' : '—'}));
         showTables(card,scenarios);
     }
+}
+
+function trialBlock(target, title, records, options={}) {
+    target.append(node('h3', title, 'inner-heading'));
+    if (!records?.length) {
+        target.append(node('p', '本档暂无记录', 'empty'));
+        return;
+    }
+    showTables(target, records, options);
+}
+
+function renderTrialStage(card, panel) {
+    trialBlock(card, '额度对账', panel.trial_reconciliation);
+    trialBlock(card, '入选试扫签单（每批一种动作，含扣位前后余额）', panel.trial_selections,
+        {linkKey: '单号', choose: record => inspect(ledger.rows.find(item => item.key === record['单号']))});
+    trialBlock(card, '分区扣位与余量', panel.trial_ledger);
+    trialBlock(card, '拒签与未入选判定', panel.trial_rejections);
+    trialBlock(card, '全部联动动作复核（入选依据 / 拒签原因）', panel.trial_options,
+        {linkKey: '单号', choose: record => inspect(ledger.rows.find(item => item.key === record['单号']))});
 }
 
 function showDetail() {
@@ -120,6 +151,10 @@ function showDetail() {
     const panel = ledger.sections[focus];
     byId('detail-title').textContent = panel.title;
     byId('detail-note').textContent = panel.summary;
+    if (panel.key === 'trial_rescan') {
+        renderTrialStage(card, panel);
+        return;
+    }
     if (panel.operating_rows?.length) {
         const plan = node('details',undefined,'rejected');
         plan.append(node('summary',`${panel.operating_title} · ${panel.operating_rows.length} 条`));

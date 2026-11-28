@@ -16,6 +16,7 @@ AI/ML · 传统ML · 中型
 | M6 | 批膜差异 | 差异定位和外推审查 | `src/datecode/film_stock_mix/service.py` | `tests/test_film_stock_mix.py` |
 | M7 | 相机积压 | 硬规则与额度分配 | `src/datecode/camera_backlog/service.py` | `tests/test_camera_backlog.py` |
 | M8 | 验码单 | 单据及额度证据 | `src/datecode/coder_verification/service.py` | `tests/test_coder_verification.py` |
+| M9 | 试扫安排 | 联动动作校准上沿与结余选词序选单 | `src/datecode/trial_rescan/service.py` | `tests/test_trial_rescan.py` |
 
 ## 深度登记
 
@@ -30,3 +31,5 @@ AI/ML · 传统ML · 中型
 | TRAP-44 | 校准样本不足 | 分派前转人工判读并保留原因 | `src/datecode/rescan_quality/service.py` | `tests/test_rescan_quality.py::test_empty_calibration_requires_review` |
 | TRAP-53 | 单条推断与混批 | 复用冻结参数，各条估计完全一致 | `src/datecode/defect_stumps/service.py` | `tests/test_defect_stumps.py::test_input_batch_invariance` |
 | TRAP-54 | 特征版本与模型不配对 | 拒绝继续推断并要求重拟合 | `src/datecode/defect_stumps/service.py` | `tests/test_defect_stumps.py::test_mismatched_model_input_version_fails` |
+| TRAP-61 | 联动试扫各算各的 | 动作只替换联动量测，经同一冻结 `numeric_fields`、当班模型与独立校准重算缺陷上沿；缺动作量测显式拒签而非静默过滤 | `src/datecode/trial_rescan/service.py` | `tests/test_trial_rescan.py::test_missing_action_measure_is_rejected` |
+| TRAP-62 | 少数大批降幅挤掉别区 | 词序目标先最大化覆盖作业区数，再比全班上沿总降幅，同降幅省额度；已派工位保留，试扫只扣全班与各区结余 | `src/datecode/trial_rescan/service.py` | `tests/test_trial_rescan.py::test_lexicographic_selection_matches_brute_force` |
